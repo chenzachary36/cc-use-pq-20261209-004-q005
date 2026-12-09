@@ -1,4 +1,4 @@
-import { absent, batchOf, conflict, identify, programOf, revision, text, windowOf } from './contracts.js';
+import { absent, batchOf, conflict, identify, invalid, programOf, revision, text, windowOf } from './contracts.js';
 
 function readCaption(input) {
   return {
@@ -24,15 +24,56 @@ function newestFirst(left, right) {
   return left.start - right.start || left.end - right.end || left.id.localeCompare(right.id);
 }
 
-export function listing(state, program, { from = 0, limit = 80, after = null } = {}) {
+function citationsFor(state, program, id) {
+  return state.cases
+    .filter(record => record.program === program)
+    .flatMap(record => record.decisions.flatMap(decision => {
+      const marker = decision.evidence.find(item => item.id === id);
+      return marker ? [{ caseId: record.id, caseRev: decision.caseRev, rev: marker.rev }] : [];
+    }));
+}
+
+function searchMatch(state, program, entry, needle) {
+  const current = entry.versions.at(-1);
+  const matched = entry.versions.slice().reverse()
+    .find(item => item.text.toLocaleLowerCase().includes(needle));
+  if (!matched) return null;
+  return {
+    ...current,
+    matched: { ...matched },
+    citations: citationsFor(state, program, current.id),
+  };
+}
+
+function needleOf(q) {
+  if (q === undefined || q === null) return null;
+  if (typeof q !== 'string') throw invalid('query', '查找词须为文字');
+  const trimmed = q.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 200) throw invalid('query', '查找词最多 200 字');
+  return trimmed.toLocaleLowerCase();
+}
+
+export function listing(state, program, { from = 0, limit = 100, after = null, to, q } = {}) {
   programOf(program);
-  const rows = state.captions[program].map(item => item.versions.at(-1))
-    .filter(item => item.end > from).sort(newestFirst);
+  const needle = needleOf(q);
+  const entries = state.captions[program]
+    .map(item => ({ item, current: item.versions.at(-1) }))
+    .filter(entry => entry.current.end > from && (to === undefined || entry.current.start < to))
+    .sort((left, right) => newestFirst(left.current, right.current));
+  const rows = needle === null ? entries.map(entry => ({ ...entry.current }))
+    : entries.map(entry => searchMatch(state, program, entry.item, needle)).filter(Boolean);
   const index = after ? rows.findIndex(item => item.id === after) : -1;
   if (after && index < 0) throw absent('cursor', '片段定位点不存在');
   const rest = rows.slice(index + 1);
   const items = rest.slice(0, limit).map(row => ({ ...row }));
-  return { items, next: rest.length > items.length ? items.at(-1).id : null, count: rows.length };
+  const bounds = state.captions[program].flatMap(entry =>
+    [entry.versions[0], entry.versions.at(-1)].map(item => ({ start: item.start, end: item.end })));
+  const range = bounds.length ? {
+    start: bounds.reduce((low, item) => Math.min(low, item.start), Number.MAX_SAFE_INTEGER),
+    end: bounds.reduce((high, item) => Math.max(high, item.end), 0),
+  } : null;
+  return { items, next: rest.length > items.length ? items.at(-1).id : null, count: rows.length, range };
 }
 
 export function acceptCaptions(state, program, input) {

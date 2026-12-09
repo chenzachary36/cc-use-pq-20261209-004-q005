@@ -105,10 +105,15 @@ async function handleProgram(board, request, response, url, program, id, action)
     return json(response, 200, board.context(program, id, rev));
   }
   if (id) return json(response, 200, board.versions(program, id));
+  const from = numeric(url, 'from', 0, 0, 86400000);
+  const to = numeric(url, 'to', undefined, 1, 86400000);
+  if (to !== undefined && to <= from) throw invalid('window', '结束时间须晚于开始时间');
   return json(response, 200, board.captions(program, {
-    from: numeric(url, 'from', 0, 0, 86400000),
-    limit: numeric(url, 'limit', 80, 1, 100),
+    from,
+    to,
+    limit: numeric(url, 'limit', 100, 1, 100),
     after: parameter(url, 'after', null),
+    q: parameter(url, 'q', null),
   }));
 }
 
